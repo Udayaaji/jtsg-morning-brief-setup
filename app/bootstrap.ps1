@@ -128,7 +128,9 @@ try {
     Write-Host "Pipeline version $($fetch.sha.Substring(0, 7))"
 
     Step 'Installing the pipeline dependencies (this is the slow step)'
-    & $uv venv (Join-Path $Root 'venv') --python 3.12
+    # --clear: on a reinstall the venv already exists, and newer uv releases
+    # stop to ask before replacing it (seen on a client, 8 Dec 2026).
+    & $uv venv (Join-Path $Root 'venv') --python 3.12 --clear
     if ($LASTEXITCODE -ne 0) { Fail 'the Python environment could not be created' }
     & $uv pip install --python (Join-Path $Root 'venv\Scripts\python.exe') -r (Join-Path $Root 'pristine\requirements.txt')
     if ($LASTEXITCODE -ne 0) { Fail 'the dependencies could not be installed' }
