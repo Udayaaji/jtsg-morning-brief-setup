@@ -1,12 +1,16 @@
-JTSG Morning Brief installer 1.0.1.
+JTSG Morning Brief installer 1.0.2.
 
 Installs the Morning Brief pipeline under your user profile with a private
 Python, Claude Code, and a Monday to Saturday 06:40 schedule with catch-up.
 See docs/INSTALL_GUIDE.md for the steps, including the Windows SmartScreen
 warning.
 
-New in 1.0.1: an everyday guide is now installed on the computer and opens from
-a new Start Menu shortcut, Help. It covers the morning routine, the files you
-receive each day, how to read the status report, what each notification means,
-and how to pause or retime the run. It works offline, so there is no need to
-return to this page once the install is done.
+New in 1.0.2: if a morning run is interrupted, for example by signing out or
+restarting the computer while the brief is being produced, the next start now
+runs straight away. Previously a run cut off part way through could block
+every retry for up to three hours.
+
+Existing installations keep receiving pipeline updates automatically; this
+release changes only the small launcher that starts each run, so install it
+over the existing copy with the same answers. The Claude sign-in and the
+downloaded pipeline are kept.

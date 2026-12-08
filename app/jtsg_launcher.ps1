@@ -130,8 +130,19 @@ function Enter-RunLock([string]$root) {
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     $lock = Join-Path $dir 'lock'
     if (Test-Path $lock) {
-        $age = (Get-Date) - (Get-Item $lock).LastWriteTime
-        if ($age.TotalHours -lt 3) { return $false }
+        # A live run keeps the lock file open with FileShare.None, so opening it
+        # here fails. When that run ends or is killed, Windows closes its handle
+        # and the open succeeds: the file is then a leftover, whatever its age.
+        # (8 Dec 2026: a sign-out killed a run mid-session and the old rule, any
+        # lock younger than three hours is live, made every retry exit.)
+        try {
+            $probe = [IO.File]::Open($lock, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $probe.Dispose()
+        } catch [System.IO.FileNotFoundException] {
+            # removed between the check and the open: nothing to wait for
+        } catch {
+            return $false
+        }
     }
     try {
         # Deleting the stale lock belongs inside the try: with ErrorActionPreference

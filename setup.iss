@@ -6,7 +6,7 @@
 ; Fallback only: build_installer.ps1 passes /DAppVersion. Keep it in step with
 ; the latest release, so a build run without -Version cannot mislabel itself.
 #ifndef AppVersion
-  #define AppVersion "1.0.1"
+  #define AppVersion "1.0.2"
 #endif
 #define AppName "JTSG Morning Brief"
 #define RepoOwner "Udayaaji"
