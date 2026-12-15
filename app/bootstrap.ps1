@@ -64,16 +64,25 @@ function Register-BriefTask {
             Write-Host "A '$TaskName' task already exists for another installation; schedule registration skipped." -ForegroundColor Yellow
             return
         }
+    }
+    # A reinstall keeps the time and the on/off state the client chose (the
+    # client had moved 06:40 to 09:40 and lost it on the 1.0.2 reinstall).
+    $at = '06:40'
+    $wasDisabled = $false
+    if ($existing) {
+        $kept = Get-BriefTaskTime $existing
+        if ($kept) { $at = $kept }
+        $wasDisabled = ($existing.State -eq 'Disabled')
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
     $user = "$env:USERDOMAIN\$env:USERNAME"
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden -File `"$launcher`""
-    $daily = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday, Saturday -At '06:40'
-    $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $action = Get-BriefTaskAction $launcher
+    $triggers = Get-BriefTaskTriggers $user $at
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($daily, $logon) -Settings $settings -Principal $principal | Out-Null
-    Write-Host 'Scheduled: Monday to Saturday at 06:40, and at every Windows sign-in, with catch-up for missed mornings.'
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $triggers -Settings $settings -Principal $principal | Out-Null
+    if ($wasDisabled) { Disable-ScheduledTask -TaskName $TaskName | Out-Null }
+    Write-Host "Scheduled: Monday to Saturday at $at, and when you sign in to or unlock Windows, with catch-up for missed mornings."
 }
 
 try {

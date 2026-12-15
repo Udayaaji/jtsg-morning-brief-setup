@@ -45,10 +45,11 @@ and sign in again. That is routine, not a fault.
 
 ## What happens every morning
 
-The brief is generated Monday to Saturday. The scheduled time is 06:40, and it
-also starts when you sign in to Windows, so on a day you sign in earlier it is
-produced then instead. Sundays are skipped. It takes 10 to 30 minutes. Keep the
-lid open; the computer will not sleep while it works.
+The brief is generated Monday to Saturday. The scheduled time is 06:40 (you can
+change it, see below), and it also starts when you sign in to Windows or open
+the laptop, so on a day you start work earlier it is produced then instead.
+Sundays are skipped. It takes 10 to 30 minutes and runs with no window on
+screen. Keep the lid open; the computer will not sleep while it works.
 
 A notification appears when it is done:
 - **Morning Brief ready for review**: click it to open the delivery folder.

@@ -47,6 +47,10 @@ function Read-Config([string]$root) {
     }
     if (-not $cfg.PSObject.Properties['toast']) { $cfg | Add-Member -NotePropertyName toast -NotePropertyValue $true }
     if (-not $cfg.PSObject.Properties['max_attempts_per_day']) { $cfg | Add-Member -NotePropertyName max_attempts_per_day -NotePropertyValue 2 }
+    # Download settings: tries, the wait between them, and the hard limit on each.
+    foreach ($pair in @(@('fetch_attempts', 3), @('fetch_retry_wait_sec', 30), @('fetch_timeout_sec', 90))) {
+        if (-not $cfg.PSObject.Properties[$pair[0]]) { $cfg | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] }
+    }
     return $cfg
 }
 
@@ -223,6 +227,45 @@ function Install-PristineFromZip([string]$root, [string]$zipPath) {
     return $result
 }
 
+function Invoke-ZipDownload([string]$url, [string]$key, [string]$outFile, [int]$timeoutSec) {
+    # The download runs in a separate PowerShell job so it can be abandoned.
+    # Invoke-WebRequest's own -TimeoutSec does not cover every phase (name
+    # lookup and proxy discovery while the network comes up after the laptop
+    # wakes): on 15 Dec 2026 a client run began the download at 09:40:01 and
+    # waited there until it was ended, logging neither outcome. The job's
+    # inner limit is deliberately longer, so this watchdog is the one that
+    # decides. Returns @{ ok; error; retryable } and never throws.
+    if ($timeoutSec -lt 1) { $timeoutSec = 90 }
+    $job = Start-Job -ArgumentList $url, $key, $outFile, ($timeoutSec + 30) -ScriptBlock {
+        param($u, $k, $o, $t)
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        try {
+            Invoke-WebRequest -Uri $u -OutFile $o -UseBasicParsing -TimeoutSec $t `
+                -Headers @{ Authorization = "Bearer $k"; 'User-Agent' = 'jtsg-morning-brief-launcher' }
+            @{ ok = $true; error = $null; retryable = $false }
+        } catch {
+            $msg = $_.Exception.Message
+            $status = $null
+            if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode; $msg = "HTTP ${status}: $msg" }
+            # An answer from the server (401, 404, 500) will not change on a retry
+            # a minute later; no answer at all may, once the network is up.
+            @{ ok = $false; error = $msg; retryable = ($null -eq $status) }
+        }
+    }
+    try {
+        if (-not (Wait-Job $job -Timeout $timeoutSec)) {
+            Stop-Job $job -ErrorAction SilentlyContinue
+            return @{ ok = $false; error = "download did not finish within $timeoutSec s"; retryable = $true }
+        }
+        $r = Receive-Job $job -ErrorAction SilentlyContinue | Select-Object -Last 1
+        if (-not $r) { return @{ ok = $false; error = 'the download job returned nothing'; retryable = $true } }
+        return @{ ok = [bool]$r.ok; error = [string]$r.error; retryable = [bool]$r.retryable }
+    } finally {
+        Remove-Job $job -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Update-Pristine([string]$root, $cfg) {
     # Download the stable zipball with the access key, then install it.
     # Returns @{ ok; sha; error } and never throws.
@@ -232,8 +275,15 @@ function Update-Pristine([string]$root, $cfg) {
         Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
         New-Item -ItemType Directory -Path $stage -Force | Out-Null
         $zip = Join-Path $stage 'stable.zip'
-        Invoke-WebRequest -Uri $cfg.repo_zip_url -OutFile $zip -UseBasicParsing -TimeoutSec 60 `
-            -Headers @{ Authorization = "Bearer $($cfg.access_key)"; 'User-Agent' = 'jtsg-morning-brief-launcher' }
+        $tries = [Math]::Max(1, [int]$cfg.fetch_attempts)
+        $dl = $null
+        for ($i = 1; $i -le $tries; $i++) {
+            $dl = Invoke-ZipDownload ([string]$cfg.repo_zip_url) ([string]$cfg.access_key) $zip ([int]$cfg.fetch_timeout_sec)
+            if ($dl.ok -or (-not $dl.retryable) -or $i -eq $tries) { break }
+            Write-Log $root ((Get-RunDate).ToString('yyyy-MM-dd')) "download try $i of $tries failed: $($dl.error); retrying in $([int]$cfg.fetch_retry_wait_sec) s"
+            Start-Sleep -Seconds ([int]$cfg.fetch_retry_wait_sec)
+        }
+        if (-not $dl.ok) { throw $dl.error }
         $result = Install-PristineFromZip $root $zip
         if ($result.ok) {
             # Archiving the download is not part of the install. By this point
@@ -265,6 +315,46 @@ function Write-MinimalStatus([string]$root, $cfg, [string]$iso, [string]$suffix,
     $path = Join-Path $folder "Morning_Brief_Status_$suffix.md"
     [IO.File]::WriteAllText($path, $text, $script:Utf8NoBom)
     return $path
+}
+
+# ---- the scheduled task's definition, shared with bootstrap.ps1 ------------
+# The task starts the launcher through Windows' own headless console host, so a
+# run has no window at all. Windows 11 opens console programs in Windows
+# Terminal, which ignores -WindowStyle Hidden: the client's runs showed a live
+# window, and closing it ends the run with 0xC000013A (seen 8 and 15 Dec 2026).
+# The cost: the headless host reports 0 to Task Scheduler whatever the run's
+# verdict, so the status report and the launcher log are the record.
+function Get-BriefTaskAction([string]$launcher) {
+    $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    return New-ScheduledTaskAction -Execute $conhost `
+        -Argument "--headless powershell.exe -ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden -File `"$launcher`""
+}
+
+function Get-BriefTaskTriggers([string]$user, [string]$at) {
+    # Monday to Saturday at $at; at sign-in; and one minute after an unlock, so
+    # opening the laptop from sleep (an unlock, not a sign-in) also starts the
+    # morning and an interrupted run gets another chance. The launcher's own
+    # guards decide whether anything happens: Sunday, today's brief already
+    # delivered, the day's attempt cap, or a run already holding the lock.
+    $weekly = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday, Saturday -At $at
+    $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $class = Get-CimClass -ClassName MSFT_TaskSessionStateChangeTrigger -Namespace Root/Microsoft/Windows/TaskScheduler
+    $unlock = New-CimInstance -CimClass $class -ClientOnly -Property @{
+        StateChange = [uint32]8; UserId = $user; Delay = 'PT1M'; Enabled = $true }
+    return @($weekly, $logon, $unlock)
+}
+
+function Get-BriefTaskTime([object]$task) {
+    # HH:mm of the task's weekly trigger, so a reinstall keeps the client's time.
+    if (-not $task) { return $null }
+    foreach ($t in @($task.Triggers)) {
+        if ($t.StartBoundary -and $t.CimClass.CimClassName -eq 'MSFT_TaskWeeklyTrigger') {
+            # A registered task gives local time with an offset; an unregistered
+            # definition gives UTC ("...T04:10:00Z" for 09:40 IST). Read both as local.
+            try { return ([datetimeoffset]::Parse($t.StartBoundary)).ToLocalTime().ToString('HH:mm') } catch {}
+        }
+    }
+    return $null
 }
 
 function Invoke-Launcher {

@@ -6,7 +6,7 @@
 ; Fallback only: build_installer.ps1 passes /DAppVersion. Keep it in step with
 ; the latest release, so a build run without -Version cannot mislabel itself.
 #ifndef AppVersion
-  #define AppVersion "1.0.2"
+  #define AppVersion "1.0.3"
 #endif
 #define AppName "JTSG Morning Brief"
 #define RepoOwner "Udayaaji"
@@ -53,7 +53,7 @@ Name: "{group}\Help"; Filename: "{app}\docs\HELP.html"
 ; failure would be invisible. It runs from CurStepChanged(ssPostInstall)
 ; instead, which can read the exit code and show the reason.
 [Run]
-Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden -File ""{app}\app\jtsg_launcher.ps1"""; Description: "Generate today's brief now"; Flags: postinstall nowait unchecked skipifsilent
+Filename: "{sys}\conhost.exe"; Parameters: "--headless powershell.exe -ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden -File ""{app}\app\jtsg_launcher.ps1"""; Description: "Generate today's brief now"; Flags: postinstall nowait unchecked skipifsilent
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -NoProfile -File ""{app}\app\uninstall_cleanup.ps1"""; Flags: runhidden; RunOnceId: "cleanup"
